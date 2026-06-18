@@ -24,7 +24,8 @@ def background_thread():
         data_point = simulator.generate()
         result = detector.process_data(model, data_point, device)
         socketio.emit("sensor_data", result)
-        time.sleep(1)
+        interval = data_point.get("sampling_interval", 1.0)
+        time.sleep(max(interval * 0.2, 0.05))
 
 
 @app.route("/api/status")
@@ -33,6 +34,8 @@ def get_status():
     hours = int(uptime // 3600)
     minutes = int((uptime % 3600) // 60)
     seconds = int(uptime % 60)
+    buf_size = len(detector.timestamp_buffer)
+    resampled_ready = detector._last_resampled_values is not None
     return jsonify(
         {
             "status": "running",
@@ -40,8 +43,9 @@ def get_status():
             "device": str(device),
             "uptime_seconds": round(uptime, 2),
             "uptime_formatted": f"{hours:02d}:{minutes:02d}:{seconds:02d}",
-            "window_fill": len(detector.window),
             "window_size": detector.window_size,
+            "buffer_size": buf_size,
+            "resample_ready": resampled_ready,
             "error_history_size": len(detector.error_history),
         }
     )
