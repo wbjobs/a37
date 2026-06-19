@@ -6,6 +6,7 @@ from flask_cors import CORS
 from model import load_or_create_model
 from sensor_simulator import SensorSimulator
 from anomaly_detector import AnomalyDetector
+from pattern_analyzer import PatternAnalyzer
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = "industrial-sensor-dashboard"
@@ -15,14 +16,38 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 model, device = load_or_create_model()
 simulator = SensorSimulator(seed=42)
 detector = AnomalyDetector()
+analyzer = PatternAnalyzer(correlation_window_seconds=300, pearson_threshold=0.8)
 start_time = time.time()
 running = True
+_graph_publish_counter = 0
 
 
 def background_thread():
+    global _graph_publish_counter
     while running:
         data_point = simulator.generate()
         result = detector.process_data(model, data_point, device)
+        values = {
+            "vibration": data_point["vibration"],
+            "temperature": data_point["temperature"],
+            "current": data_point["current"],
+        }
+        analyzer.record_sensor_reading(data_point["timestamp"], values)
+        pattern_context = None
+        if result["anomalies"]:
+            for ev in result["anomalies"]:
+                ev["virtual_timestamp"] = data_point["timestamp"]
+                analyzer.record_anomaly(ev)
+                ctx = analyzer.analyze_anomaly_context(ev, data_point["timestamp"])
+                ev["pattern_context"] = ctx
+                if pattern_context is None:
+                    pattern_context = ctx
+        result["pattern_context"] = pattern_context
+        _graph_publish_counter += 1
+        if _graph_publish_counter % 5 == 0:
+            result["graph_data"] = analyzer.get_graph_data()
+        else:
+            result["graph_data"] = None
         socketio.emit("sensor_data", result)
         interval = data_point.get("sampling_interval", 1.0)
         time.sleep(max(interval * 0.2, 0.05))
@@ -57,6 +82,17 @@ def get_history():
         {
             "total_anomalies": len(detector.anomaly_history),
             "anomalies": detector.anomaly_history[-50:],
+            "pattern_stats": analyzer.get_pattern_stats(),
+        }
+    )
+
+
+@app.route("/api/patterns")
+def get_patterns():
+    return jsonify(
+        {
+            "graph_data": analyzer.get_graph_data(),
+            "pattern_stats": analyzer.get_pattern_stats(),
         }
     )
 

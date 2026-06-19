@@ -19,6 +19,8 @@ export function useWebSocket() {
     })
 
     socket.on('sensor_data', (data: any) => {
+      if (data.type === 'connected') return
+      if (!data.sensors) return
       const reading = {
         timestamp: data.timestamp,
         vibration: data.sensors?.vibration ?? 0,
@@ -32,7 +34,9 @@ export function useWebSocket() {
       }
       const threshold = data.dynamic_threshold ?? 0
       const anomalies = data.anomalies ?? []
-      addReading(reading, errors, threshold, anomalies)
+      const graph = data.graph_data ?? null
+      const patternCtx = data.pattern_context ?? null
+      addReading(reading, errors, threshold, anomalies, graph, patternCtx)
     })
 
     fetch('http://localhost:5001/api/status')
